@@ -3,7 +3,7 @@ import axios from 'axios';
 import * as cheerio from 'cheerio';
 
 async function dummyFetchUrl() {
-    return fs.readFileSync('sample-die-Frau.html', 'utf-8');
+  return fs.readFileSync('sample-die-Frau.html', 'utf-8');
 }
 
 async function fetchUrl(url) {
@@ -16,8 +16,8 @@ async function fetchUrl(url) {
 }
 
 function cheerioLoad(html) {
-    const $ = cheerio.load(html);
-    return $;
+  const $ = cheerio.load(html);
+  return $;
 }
 
 // debug
@@ -28,74 +28,102 @@ function logCodePoints(str) {
     );
   }
 }
-  
-function cleanEntryText(text) {
-    let clean = text;
-    clean = clean.replace(/[\s\u00A0]+-[\s\u00A0]*$/gm, ''); // u00A0 is a non-breaking space
-    clean = clean.trim();
 
-    return clean;
+function cleanEntryText(text) {
+  let clean = text;
+  clean = clean.replace(/[\s\u00A0]+-[\s\u00A0]*$/gm, ''); // u00A0 is a non-breaking space
+  clean = clean.trim();
+
+  return clean;
+}
+
+function prettyPrint(table, entries = 1) {
+  const { title, data } = table || {};
+
+  console.log('──────────────────────────────\n', title, '\n──────────────────────────────')
+  // console.log(data)
+
+  data.slice(0, entries).forEach(entry => {
+    console.log(entry.de, entry.plural ? `(pl: ${entry.plural})` : '', entry.idx);
+    console.log('   → ', entry.en.join(', '));
+    console.log('')
+  });
+}
+
+function parsePayload(html) {
+  const tableEntries = [];
+  const $ = cheerioLoad(html);
+  const $tables = $('[aria-label="Search results"] [id^="section-"]');
+
+  /* Yes it's nested loops. There are only ever ~5 tables. I could make highly
+  specific selectors, but this tradeoff is better debugging */
+
+  // Cycle through each table
+  for (let i = 0; i < $tables.length; i++) {
+    const dictEntries = {};
+    const $table = $tables.eq(i);
+    const title = $table.find('thead').text();
+    const $rows = $table.find('tbody > tr');
+
+
+    // Cycle through each item in the table
+    for (let j = 0; j < $rows.length; j++) {
+      const $row = $rows.eq(j);
+      const $de = $row.find('[lang="de"]');
+      const $en = $row.find('[lang="en"]');
+
+      const plural = $de.text()
+        ?.split(/\s+-/) // split on double whitespace + hyphen
+        ?.slice(0, 1)[0] // only keep first
+        ?.match(/pl.:\s?(.+)/)?.[1]; // look for 'pl'
+
+      // remove ancillary text
+      $row.find('small').text('');
+
+      // further reduce
+      const de = cleanEntryText($de.text());
+      const en = cleanEntryText($en.text());
+
+      // construct & add to payload
+      dictEntries[de] = dictEntries[de] || {};
+      dictEntries[de].idx = dictEntries[de].idx || j;
+      dictEntries[de].plural = dictEntries[de].plural || plural;
+      dictEntries[de].de = dictEntries[de].de || de;
+      dictEntries[de].en = dictEntries[de].en || [];
+
+      dictEntries[de].en.push(en);
+    }
+
+    // Reconstruct the order, since maps dont preserve order
+    const tableData = Object.values(dictEntries).sort(
+      (dataA, dataB) => (dataA.idx - dataB.idx)
+    )
+
+    tableEntries.push({
+      title,
+      data: tableData,
+    });
+  }
+
+  return tableEntries;
 }
 
 async function main() {
-    // const html = await fetchUrl('https://dict.leo.org/german-english/die Frau?partial=hide');
-    // fs.writeFileSync('sample-die-Frau.html', html, 'utf-8');
-    const html = await dummyFetchUrl();
-    
-    const $ = cheerioLoad(html);
-    const $tables = $('[aria-label="Search results"] [id^="section-"]');
-    
-    // Cycle through each table
-    for (let i =0; i < $tables.length; i++) {
-        if (i > 0) break;
-        const $table = $tables.eq(i);
-        const title = $table.find('thead').text();
-        const $rows = $table.find('tbody > tr');
-        
-        const dictEntries = {};
+  // const html = await fetchUrl('https://dict.leo.org/german-english/die Frau');
+  // fs.writeFileSync('sample-die-Frau.html', html, 'utf-8');
+  const html = await dummyFetchUrl();
+  const results = parsePayload(html);
+  // console.log(results);
 
-        // Cycle through each item in the table
-        for (let j =0; j < $rows.length; j++) {
-            const $row = $rows.eq(j);
-            const $de = $row.find('[lang="de"]');
-            const $en = $row.find('[lang="en"]');
+  prettyPrint(results.slice(0, 1)[0], 2);
 
-            const plural = $de.text()
-              ?.split(/\s+-/) // split on double whitespace + hyphen
-              ?.slice(0, 1)[0] // only keep first
-              ?.match(/pl.:\s?(.+)/)?.[1]; // look for 'pl'
-            // console.log($de.text)());
+  // console.log('\n');
+  // 
 
-            // remove ancillary text
-            // $de.find('small').text('');
-            $row.find('small').text('');
-
-            // further reduce
-            let de = cleanEntryText($de.text());
-            let en = cleanEntryText($en.text());
-            if (plural) de += ` (pl: ${plural})`;
-
-            // construct & add to payload
-            dictEntries[de] = dictEntries[de] || {};
-            dictEntries[de].idx = dictEntries[de].idx || j;
-            // PLACEHOLDER for data such as plural forms - dictEntries[de].plural
-            dictEntries[de].en = dictEntries[de].en || [];
-            dictEntries[de].en.push(en);
-        }
-
-        console.log('\n');
-        console.log('──────────────────────────────\n', title, '\n──────────────────────────────')
-        const sortedDictEntries = Object.entries(dictEntries).sort(
-          ([entryA, dataA], [entryB, dataB]) => (dataA.idx - dataB.idx) // the map may have destroyed order. reconsrtuct
-        );
-        sortedDictEntries.slice(0, 2).forEach(([entry, data]) => {
-          console.log(entry, data.idx);
-          data.en.forEach(item => {
-            console.log('   → ', item)
-          })
-        })
-
-    }
+  
+  
 }
 
 main();
+
+
